@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Kaappi</title>
-<meta name="claude:search" content="Henkilökohtainen vaatekaappisovellus. Lataa kuvat vaatteista, selaa niitä kategorioittain kuvina tai pyöriteltävinä 3D-korteilla ja arvo asukokonaisuuksia satunnaisesti tai tilaisuuden mukaan. Rauhallinen, vaalea ja minimalistinen ulkoasu. Muistuttaa digitaalista vaatekaappia tai asusuunnittelijaa.">
+<meta name="claude:search" content="Henkilökohtainen vaatekaappisovellus. Lataa kuvat vaatteista, selaa niitä kategorioittain kuvina tai pyöriteltävinä 3D-korteilla ja arvo asukokonaisuuksia satunnaisesti tai tilaisuuden mukaan. Rauhallinen, vaalea ja minimalistinen ulkoasu. Sisältää taustan poiston kuville ja muokattavan hahmon, jonka päälle vaatteet sovitetaan. Muistuttaa digitaalista vaatekaappia tai asusuunnittelijaa.">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,600&family=Instrument+Sans:wght@400;500;600&display=swap">
 <style>
 :root{--bg:#eef0f0;--card:#fbfbfa;--ink:#1c2422;--mute:#79827f;--line:#dde2e0;--acc:#2f5d50;--accink:#fff;--soft:#e1e8e5;
@@ -64,6 +64,16 @@ input[type=text],select{width:100%;padding:10px 12px;border-radius:10px;border:1
 .lock{position:absolute;top:8px;right:8px;width:32px;height:32px;border-radius:50%;border:0;background:rgba(255,255,255,.9);color:#222;font-size:15px}
 .lock.on{background:var(--acc);color:var(--accink)}
 .note{margin-top:22px;color:var(--mute)}
+.fit{display:grid;grid-template-columns:300px 1fr;gap:28px;align-items:start}
+@media(max-width:720px){.fit{grid-template-columns:1fr}}
+.fit-stage{position:relative;width:300px;height:620px;background:var(--soft);border-radius:20px;overflow:hidden;touch-action:none;margin:0 auto}
+.fit-stage svg{position:absolute;inset:0}
+.lay{position:absolute;transform-origin:50% 0;cursor:grab;touch-action:none;user-select:none;-webkit-user-drag:none}
+.sw{width:28px;height:28px;border-radius:50%;border:2px solid var(--line);padding:0}.sw.on{outline:2px solid var(--acc);outline-offset:2px}
+.th{width:64px;height:84px;object-fit:contain;background:#fff;border-radius:8px;border:2px solid transparent;cursor:pointer}.th.on{border-color:var(--acc)}
+.ths{display:flex;gap:8px;flex-wrap:wrap}
+input[type=range]{width:100%;accent-color:var(--acc)}
+#toast{position:fixed;left:50%;bottom:calc(20px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 18px;border-radius:999px;z-index:30;font-size:13px;max-width:90%}
 @media (prefers-reduced-motion:reduce){.card,.card.tilt{transition:none}}
 </style>
 </head>
@@ -71,7 +81,7 @@ input[type=text],select{width:100%;padding:10px 12px;border-radius:10px;border:1
 <div class="wrap">
 <header>
   <h1>Kaappi</h1>
-  <nav><button id="t-closet" onclick="go('closet')">Vaatteet</button><button id="t-outfit" onclick="go('outfit')">Asut</button></nav>
+  <nav><button id="t-closet" onclick="go('closet')">Vaatteet</button><button id="t-outfit" onclick="go('outfit')">Asut</button><button id="t-fit" onclick="go('fit')">Sovitus</button></nav>
 </header>
 <main id="app"></main>
 </div>
@@ -80,27 +90,27 @@ input[type=text],select{width:100%;padding:10px 12px;border-radius:10px;border:1
 const CATS=['Paidat','Housut','Mekot','Takit','Kengät','Asusteet'];
 const OCC=['Arki','Työ','Treffit','Juhla','Urheilu','Viikonloppu'];
 const OCCD={Satunnainen:'Täysin sattumanvarainen yhdistelmä kaapin sisällöstä.',Arki:'Mukavaa ja käytännöllistä päivään kuin päivään.',Työ:'Siistiä ja asiallista.',Treffit:'Vähän hienompaa, mutta rentoa.',Juhla:'Kun halutaan panostaa.',Urheilu:'Liikkumiseen ja ulkoiluun.',Viikonloppu:'Rento vapaapäivä.'};
-let items=[],tab='closet',cat='Kaikki',mode='img',occ='Satunnainen',outfit=null,locked=new Set(),raf=0;
+let cut=true,sel=null,worn={},look={skin:'#e8c4a4',hair:'#4a3426',style:'Pitkä',h:1,w:1},items=[],tab='closet',cat='Kaikki',mode='img',occ='Satunnainen',outfit=null,locked=new Set(),raf=0;
 const $=s=>document.querySelector(s);
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const db=()=>new Promise((res,rej)=>{const r=indexedDB.open('kaappi',1);r.onupgradeneeded=()=>r.result.createObjectStore('s');r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)});
 async function load(){try{const d=await db();return await new Promise(res=>{const q=d.transaction('s').objectStore('s').get('items');q.onsuccess=()=>res(q.result||[]);q.onerror=()=>res([])})}catch(e){return[]}}
 async function save(){try{const d=await db();d.transaction('s','readwrite').objectStore('s').put(items,'items')}catch(e){console.error(e)}}
-const shrink=f=>new Promise(res=>{const i=new Image(),u=URL.createObjectURL(f);i.onload=()=>{const s=Math.min(1,700/Math.max(i.width,i.height)),c=document.createElement('canvas');c.width=i.width*s;c.height=i.height*s;c.getContext('2d').drawImage(i,0,0,c.width,c.height);URL.revokeObjectURL(u);res(c.toDataURL('image/jpeg',.82))};i.onerror=()=>res(null);i.src=u});
+const shrink=(f,png)=>new Promise(res=>{const i=new Image(),u=URL.createObjectURL(f);i.onload=()=>{const s=Math.min(1,700/Math.max(i.width,i.height)),c=document.createElement('canvas');c.width=i.width*s;c.height=i.height*s;c.getContext('2d').drawImage(i,0,0,c.width,c.height);URL.revokeObjectURL(u);res(c.toDataURL(png?'image/png':'image/jpeg',.82))};i.onerror=()=>res(null);i.src=u});
 async function add(inp){
   const base=Date.now();let n=0;
-  for(const f of inp.files){const img=await shrink(f);if(!img)continue;items.push({id:base+(n++),img,name:f.name.replace(/\.[^.]+$/,''),cat:cat==='Kaikki'?'Paidat':cat,tags:[]})}
-  await save();render();
+  for(const f of inp.files){if(cut)msg('Käsitellään '+(n+1)+'/'+inp.files.length+'…');let img=null,did=false;if(cut){try{img=await shrink(await removeBg(f),true);did=true}catch(e){console.error(e);msg('Taustan poisto ei toimi tässä, kuvat lisätään sellaisinaan.');cut=false}}if(!img)img=await shrink(f);if(!img)continue;items.push({id:base+(n++),img,cut:did,name:f.name.replace(/\.[^.]+$/,''),cat:cat==='Kaikki'?'Paidat':cat,tags:[]})}
+  await save();render();setTimeout(()=>msg(''),cut?0:3500);
 }
 function go(t){tab=t;render()}
 function render(){
-  $('#t-closet').classList.toggle('on',tab==='closet');$('#t-outfit').classList.toggle('on',tab==='outfit');
-  $('#app').innerHTML=tab==='closet'?closet():outfits();
+  $('#t-closet').classList.toggle('on',tab==='closet');$('#t-outfit').classList.toggle('on',tab==='outfit');$('#t-fit').classList.toggle('on',tab==='fit');
+  $('#app').innerHTML=tab==='closet'?closet():tab==='fit'?fit():outfits();if(tab==='fit')bindFit();
 }
 function closet(){
   const list=cat==='Kaikki'?items:items.filter(i=>i.cat===cat);
   const chips=['Kaikki',...CATS].map(c=>{const n=c==='Kaikki'?items.length:items.filter(i=>i.cat===c).length;return `<button class="chip ${c===cat?'on':''}" onclick="cat='${c}';render()">${c}<small>${n}</small></button>`}).join('');
-  const head=`<div class="bar"><div class="chips">${chips}</div><div class="right"><div class="seg"><button class="${mode==='img'?'on':''}" onclick="mode='img';render()">Kuvat</button><button class="${mode==='3d'?'on':''}" onclick="mode='3d';render()">3D</button></div><label class="btn" style="margin:0;color:var(--accink)">Lisää kuvia<input type="file" accept="image/*" multiple hidden onchange="add(this)"></label></div></div>`;
+  const head=`<div class="bar"><div class="chips">${chips}</div><div class="right"><div class="seg"><button class="${mode==='img'?'on':''}" onclick="mode='img';render()">Kuvat</button><button class="${mode==='3d'?'on':''}" onclick="mode='3d';render()">3D</button></div><label class="chip ${cut?'on':''}" style="margin:0;display:inline-block;cursor:pointer"><input type="checkbox" hidden ${cut?'checked':''} onchange="cut=this.checked;render()">Poista tausta</label><label class="btn" style="margin:0;color:var(--accink)">Lisää kuvia<input type="file" accept="image/*" multiple hidden onchange="add(this)"></label></div></div>`;
   if(!items.length)return head+`<div class="empty"><h2>Kaappi on vielä tyhjä</h2><p>Lisää kuvia vaatteista, niin pääset selaamaan ja yhdistelemään niitä.</p></div>`;
   if(!list.length)return head+`<div class="empty"><h2>Tässä kategoriassa ei ole vielä mitään</h2><p>Lisää kuvia tai vaihda vaatteen kategoriaa avaamalla se.</p></div>`;
   return head+`<p class="hint">Avaa vaate vaihtaaksesi nimeä, kategoriaa ja tilaisuuksia. Tilaisuudet ohjaavat teemallisia asuja.</p><div class="grid">`+list.map(i=>`<div class="card ${mode==='3d'?'tilt':''}" onclick="view(${i.id})"><img src="${i.img}" alt="${esc(i.name)}"><p>${esc(i.name)}</p></div>`).join('')+`</div>`;
@@ -114,7 +124,7 @@ function view(id){
   <label for="nm">Nimi</label><input id="nm" type="text" value="${esc(i.name)}" oninput="upd(${id},'name',this.value)">
   <label for="ct">Kategoria</label><select id="ct" onchange="upd(${id},'cat',this.value)">${CATS.map(c=>`<option ${c===i.cat?'selected':''}>${c}</option>`).join('')}</select>
   <label>Sopii tilaisuuksiin</label><div class="chips">${tags}</div>
-  <div class="row"><button class="btn ghost danger" onclick="del(${id})">Poista</button><button class="btn" onclick="closeM()">Valmis</button></div></div></div>`;
+  <div class="row"><button class="btn ghost danger" onclick="del(${id})">Poista</button><button class="btn ghost" id="cutb" onclick="cutOne(${id})">Poista tausta</button><button class="btn" onclick="closeM()">Valmis</button></div></div></div>`;
   if(mode==='3d')spin();
 }
 function spin(){
@@ -147,7 +157,7 @@ function outfits(){
   let out='';
   if(outfit){
     const ks=Object.keys(outfit);
-    out=ks.length?`<div class="outfit">`+['Mekot','Paidat','Housut','Takit','Kengät','Asusteet'].filter(k=>outfit[k]).map(k=>{const i=outfit[k];return `<div class="slot"><img src="${i.img}" alt="${esc(i.name)}"><button class="lock ${locked.has(i.id)?'on':''}" aria-label="Lukitse" title="Pidä tämä seuraavassa arvonnassa" onclick="lk(${i.id})">${locked.has(i.id)?'✓':'+'}</button><p>${esc(i.name)}<span>${k}</span></p></div>`}).join('')+`</div><p class="note">Lukitse vaate plussasta, niin se pysyy mukana, kun arvot uudelleen.</p>`:
+    out=ks.length?`<div class="outfit">`+['Mekot','Paidat','Housut','Takit','Kengät','Asusteet'].filter(k=>outfit[k]).map(k=>{const i=outfit[k];return `<div class="slot"><img src="${i.img}" alt="${esc(i.name)}"><button class="lock ${locked.has(i.id)?'on':''}" aria-label="Lukitse" title="Pidä tämä seuraavassa arvonnassa" onclick="lk(${i.id})">${locked.has(i.id)?'✓':'+'}</button><p>${esc(i.name)}<span>${k}</span></p></div>`}).join('')+`</div><p class="note">Lukitse vaate plussasta, niin se pysyy mukana, kun arvot uudelleen.</p><p><button class="btn ghost" onclick="tryOn()">Sovita hahmolle</button></p>`:
     `<p class="note">Tilaisuudelle “${occ}” ei ole vielä merkittyjä vaatteita. Avaa vaate kaapista ja valitse sille sopivat tilaisuudet.</p>`;
   }
   if(!items.length)return `<div class="empty"><h2>Lisää ensin vaatteita</h2><p>Asut arvotaan kaapin sisällöstä.</p></div>`;
@@ -156,6 +166,43 @@ function outfits(){
 function lk(id){locked.has(id)?locked.delete(id):locked.add(id);render()}
 document.addEventListener('pointermove',e=>{const c=e.target.closest&&e.target.closest('.tilt');if(!c)return;const r=c.getBoundingClientRect(),x=(e.clientX-r.left)/r.width-.5,y=(e.clientY-r.top)/r.height-.5;c.style.transform=`rotateY(${x*20}deg) rotateX(${-y*20}deg) scale(1.03)`});
 document.addEventListener('pointerleave',e=>{if(e.target.classList&&e.target.classList.contains('tilt'))e.target.style.transform=''},true);
+function msg(t){let e=$('#toast');if(!e){e=document.createElement('div');e.id='toast';document.body.appendChild(e)}e.textContent=t;e.hidden=!t}
+let bgLib=null;
+async function removeBg(f){if(!bgLib)bgLib=(await import('https://cdn.jsdelivr.net/npm/@imgly/background-removal@1.5.5/+esm')).default;return bgLib(f,{model:'small'})}
+async function cutOne(id){const i=items.find(x=>x.id===id),b=$('#cutb');b.disabled=true;b.textContent='Käsitellään…';
+ try{const blob=await new Promise(r=>{const im=new Image();im.onload=()=>{const c=document.createElement('canvas');c.width=im.width;c.height=im.height;c.getContext('2d').drawImage(im,0,0);c.toBlob(r)};im.src=i.img});
+ i.img=await shrink(await removeBg(blob),true);i.cut=true;await save();cancelAnimationFrame(raf);view(id)}catch(e){console.error(e);b.textContent='Ei onnistunut tässä ympäristössä'}}
+const SK=['#f6d9c3','#e8c4a4','#cf9f7a','#a8724f','#7a4a31','#4d2f20'],HR=['#1f1a17','#4a3426','#8a5a37','#c9a05a','#d8d3c8','#b5483a','#6b7fa8'],STY=['Lyhyt','Pitkä','Nuttura','Ei hiuksia'];
+const BOX={Takit:[95,190],Paidat:[105,150],Mekot:[105,150],Housut:[285,130],Kengät:[560,130],Asusteet:[18,90]},Z={Housut:1,Paidat:2,Mekot:2,Takit:3,Kengät:1,Asusteet:4};
+try{Object.assign(look,JSON.parse(localStorage.getItem('kaappi-look')||'{}'))}catch(e){}
+const sv=()=>{try{localStorage.setItem('kaappi-look',JSON.stringify(look))}catch(e){}};
+function setLook(k,v){look[k]=v;sv();render()}
+function figure(){const s=look.skin,h=look.hair,st=look.style;
+ const back=st==='Pitkä'?`<path d="M112 70 Q112 24 150 24 Q188 24 188 70 L192 150 L108 150Z" fill="${h}"/>`:'';
+ const top=st==='Ei hiuksia'?'':`<path d="M114 66 Q112 28 150 28 Q188 28 186 66 Q170 48 150 50 Q130 48 114 66Z" fill="${h}"/>`+(st==='Nuttura'?`<circle cx="150" cy="22" r="16" fill="${h}"/>`:'');
+ return `<g transform="translate(150 600) scale(${look.w*look.h} ${look.h}) translate(-150 -600)">${back}<rect x="140" y="92" width="20" height="26" rx="8" fill="${s}"/><rect x="62" y="112" width="26" height="190" rx="13" fill="${s}"/><rect x="212" y="112" width="26" height="190" rx="13" fill="${s}"/><rect x="86" y="300" width="56" height="270" rx="26" fill="${s}"/><rect x="158" y="300" width="56" height="270" rx="26" fill="${s}"/><ellipse cx="112" cy="574" rx="26" ry="12" fill="${s}"/><ellipse cx="188" cy="574" rx="26" ry="12" fill="${s}"/><path d="M96 112 Q150 98 204 112 L198 190 Q190 250 196 310 L104 310 Q110 250 102 190Z" fill="${s}"/><ellipse cx="150" cy="66" rx="34" ry="40" fill="${s}"/>${top}</g>`}
+function wear(k,id,q){const i=typeof id==='object'?id:items.find(x=>x.id===id);if(!q&&worn[k]&&worn[k].id===i.id){delete worn[k];return render()}
+ if(k==='Mekot'){delete worn.Paidat;delete worn.Housut}if(k==='Paidat'||k==='Housut')delete worn.Mekot;
+ worn[k]={id:i.id,x:150-BOX[k][1]/2,y:BOX[k][0],s:1};sel=k;if(!q)render()}
+function tryOn(){if(!outfit)return;worn={};sel=null;for(const[k,i]of Object.entries(outfit))wear(k,i,true);tab='fit';render()}
+function sz(v){if(sel&&worn[sel]){worn[sel].s=+v;const e=document.querySelector('.lay[data-k="'+sel+'"]');if(e)e.style.transform='scale('+v+')'}}
+function fit(){
+ const lay=Object.entries(worn).map(([k,w])=>{const i=items.find(x=>x.id===w.id);if(!i)return'';return `<img class="lay" data-k="${k}" src="${i.img}" alt="" draggable="false" style="left:${w.x}px;top:${w.y}px;width:${BOX[k][1]}px;z-index:${Z[k]};transform:scale(${w.s})${i.cut?'':';mix-blend-mode:multiply'}">`}).join('');
+ const sw=(key,arr)=>arr.map(c=>`<button class="sw ${look[key]===c?'on':''}" style="background:${c}" aria-label="${c}" onclick="setLook('${key}','${c}')"></button>`).join('');
+ const wd=CATS.filter(c=>items.some(i=>i.cat===c)).map(c=>`<label>${c}</label><div class="ths">`+items.filter(i=>i.cat===c).map(i=>`<img class="th ${worn[c]&&worn[c].id===i.id?'on':''}" src="${i.img}" alt="${esc(i.name)}" onclick="wear('${c}',${i.id})">`).join('')+`</div>`).join('');
+ const s=sel&&worn[sel];
+ return `<div class="fit"><div class="fit-stage" id="fs"><svg id="fsvg" viewBox="0 0 300 620" width="300" height="620">${figure()}</svg>${lay}</div><div>
+ <div class="bar"><button class="btn" onclick="roll();tryOn()">Arvo asu hahmolle</button><button class="btn ghost" onclick="worn={};sel=null;render()">Tyhjennä</button></div>
+ <label>Ihonväri</label><div class="chips">${sw('skin',SK)}</div><label>Hiusten väri</label><div class="chips">${sw('hair',HR)}</div>
+ <label>Hiustyyli</label><div class="chips">${STY.map(x=>`<button class="chip ${look.style===x?'on':''}" onclick="setLook('style','${x}')">${x}</button>`).join('')}</div>
+ <label>Pituus</label><input type="range" min=".85" max="1.04" step=".01" value="${look.h}" oninput="look.h=+this.value;sv();$('#fsvg').innerHTML=figure()">
+ <label>Vartalon leveys</label><input type="range" min=".8" max="1.3" step=".02" value="${look.w}" oninput="look.w=+this.value;sv();$('#fsvg').innerHTML=figure()">
+ <label>Valittu vaate: <span id="sk">${s?sel:'ei valittu'}</span>, koko</label><input type="range" id="sz" min=".5" max="1.8" step=".02" value="${s?s.s:1}" ${s?'':'disabled'} oninput="sz(this.value)">
+ <p class="hint">Vedä vaatetta hahmon päällä siirtääksesi sitä. Jos vaatteen tausta on valkoinen, poista tausta kaapissa.</p>${items.length?wd:'<p>Lisää ensin vaatteita.</p>'}</div></div>`}
+function bindFit(){const st=$('#fs');if(!st)return;let d=null;
+ st.onpointerdown=e=>{const t=e.target.closest('.lay');if(!t)return;sel=t.dataset.k;d={t,x:e.clientX,y:e.clientY,ox:worn[sel].x,oy:worn[sel].y};t.setPointerCapture(e.pointerId);$('#sz').disabled=false;$('#sz').value=worn[sel].s;$('#sk').textContent=sel};
+ st.onpointermove=e=>{if(!d)return;const w=worn[sel];w.x=d.ox+e.clientX-d.x;w.y=d.oy+e.clientY-d.y;d.t.style.left=w.x+'px';d.t.style.top=w.y+'px'};
+ st.onpointerup=()=>{d=null}}
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!$('#m').hidden)closeM()});
 load().then(d=>{items=d;render()});
 </script>
